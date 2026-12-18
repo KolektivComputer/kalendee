@@ -188,6 +188,11 @@ data class RespondEventBody(
 )
 
 @Serializable
+data class SetRsvpEnabledBody(
+    val enabled: Boolean,
+)
+
+@Serializable
 data class SetOpenRsvpBody(
     val enabled: Boolean,
 )

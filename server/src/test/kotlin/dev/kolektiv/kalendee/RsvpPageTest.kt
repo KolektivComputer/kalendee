@@ -39,6 +39,7 @@ class RsvpPageTest {
         alice.registerWithEmail("alice", "alice@example.com")
         val calendar = alice.createCalendar("Work")
         val event = alice.createEvent(calendar.id.value, "Offsite", EventStart, EventEnd)
+        assertEquals(HttpStatusCode.OK, alice.setRsvpEnabled(event.id.value, true))
         mail.clear()
 
         val invited = alice.post("/api/v1/events/${event.id.value}/attendees") {
@@ -146,6 +147,37 @@ class RsvpPageTest {
         assertEquals("Private", signedIn.calendarName)
     }
 
+    @Test
+    fun rsvpPagesCloseWhileRsvpIsOff() = testApplication {
+        val mail = RecordingMailer()
+        installApi(mailer = mail)
+        val alice = jsonClient()
+        alice.registerWithEmail("alice", "alice@example.com")
+        val calendar = alice.createCalendar("Work")
+        val event = alice.createEvent(calendar.id.value, "Open house", EventStart, EventEnd)
+        assertEquals(HttpStatusCode.OK, alice.enableOpenRsvp(event.id.value))
+        mail.clear()
+        val invited = alice.post("/api/v1/events/${event.id.value}/attendees") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"username":"guest@example.com"}""")
+        }
+        assertEquals(HttpStatusCode.Created, invited.status)
+        val token = RsvpLinkPattern.find(mail.sent.single { it.to == "guest@example.com" }.text)
+            ?.groupValues?.get(2) ?: error("no rsvp link in invite mail")
+
+        assertEquals(HttpStatusCode.OK, alice.setRsvpEnabled(event.id.value, false))
+
+        val anonymous = jsonClient()
+        val openLink = anonymous.get("/rsvp/${event.id.value}") {
+            header(KeelHeaders.VISIT, "true")
+        }.rsvpPage()
+        assertFalse(openLink.valid)
+        val tokenLink = anonymous.get("/rsvp/${event.id.value}?token=$token") {
+            header(KeelHeaders.VISIT, "true")
+        }.rsvpPage()
+        assertFalse(tokenLink.valid)
+    }
+
     private companion object {
         val EventStart: Instant = Instant.parse("2026-09-07T14:00:00Z")
         val EventEnd: Instant = Instant.parse("2026-09-07T15:00:00Z")
@@ -191,11 +223,21 @@ private suspend fun HttpClient.registerWithEmail(username: String, email: String
     check(response.status == HttpStatusCode.Created) { "register failed: ${response.status}" }
 }
 
-private suspend fun HttpClient.enableOpenRsvp(eventId: String): HttpStatusCode =
-    put("/api/v1/events/$eventId/open-rsvp") {
+private suspend fun HttpClient.setRsvpEnabled(eventId: String, enabled: Boolean): HttpStatusCode =
+    put("/api/v1/events/$eventId/rsvp-enabled") {
+        contentType(ContentType.Application.Json)
+        setBody("""{"enabled":$enabled}""")
+    }.status
+
+/** Opts the event in to RSVP, then turns on its open RSVP link. */
+private suspend fun HttpClient.enableOpenRsvp(eventId: String): HttpStatusCode {
+    val rsvp = setRsvpEnabled(eventId, true)
+    if (rsvp != HttpStatusCode.OK) return rsvp
+    return put("/api/v1/events/$eventId/open-rsvp") {
         contentType(ContentType.Application.Json)
         setBody("""{"enabled":true}""")
     }.status
+}
 
 private suspend fun HttpClient.setCalendarAccessMode(calendarId: String, mode: String) {
     val response = put("/api/v1/calendars/$calendarId/availability") {

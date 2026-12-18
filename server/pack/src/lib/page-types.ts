@@ -155,6 +155,7 @@ export interface EventSummary {
   status: string
   recurrence: RecurrenceSummary | null
   etag: string
+  rsvpEnabled: boolean
   openRsvp: boolean
   rsvpStatus: string | null
   attendeeCount: number
@@ -731,6 +732,7 @@ export interface EventAttendeeSummary {
 
 export interface EventAttendeesOut {
   attendees: EventAttendeeSummary[]
+  rsvpEnabled: boolean
   openRsvp: boolean
 }
 
@@ -1071,6 +1073,11 @@ export interface SetEventOpenRsvpIn {
   enabled: boolean
 }
 
+export interface SetEventRsvpEnabledIn {
+  eventId: string
+  enabled: boolean
+}
+
 export interface SetEventRemindersIn {
   eventId: string
   offsetsSeconds: number[]
@@ -1358,6 +1365,7 @@ export interface KalendeeActions {
   "kalendee.setEmailVerification": { in: SetEmailVerificationIn; out: EmailVerificationPolicyOut }
   "kalendee.setEventOpenRsvp": { in: SetEventOpenRsvpIn; out: EventSummary }
   "kalendee.setEventReminders": { in: SetEventRemindersIn; out: EventRemindersOut }
+  "kalendee.setEventRsvpEnabled": { in: SetEventRsvpEnabledIn; out: EventSummary }
   "kalendee.setOauthRegistration": { in: SetOauthRegistrationIn; out: SetOauthRegistrationOut }
   "kalendee.setOrganizationMemberRole": { in: SetOrganizationMemberRoleIn; out: OrganizationMemberSummary }
   "kalendee.setOrganizationTeamMemberRole": { in: SetOrganizationTeamMemberRoleIn; out: OrganizationTeamMemberSummary }

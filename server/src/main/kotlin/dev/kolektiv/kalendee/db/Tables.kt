@@ -252,6 +252,7 @@ object EventsTable : Table("events") {
     val recurrenceCount = integer("recurrence_count").nullable()
     val etag = text("etag")
     val openRsvp = bool("open_rsvp").default(false)
+    val rsvpEnabled = bool("rsvp_enabled").default(false)
     val externalCalendarId = uuid("external_calendar_id")
         .references(ExternalCalendarsTable.id, onDelete = ReferenceOption.SET_NULL)
         .nullable()

@@ -811,6 +811,7 @@ class PostgresCalendarStore(
             it[recurrenceUntil] = followingRule.until
             it[recurrenceCount] = followingRule.count
             it[EventsTable.etag] = followingEtag
+            it[rsvpEnabled] = existing.rsvpEnabled
             it[openRsvp] = existing.openRsvp
             it[createdAt] = now
             it[updatedAt] = now
@@ -1306,8 +1307,10 @@ private fun ResultRow.toEvent(rsvpStatus: String? = null): Event {
         etag = this[EventsTable.etag],
         createdAt = this[EventsTable.createdAt],
         updatedAt = this[EventsTable.updatedAt],
+        rsvpEnabled = this[EventsTable.rsvpEnabled],
         openRsvp = this[EventsTable.openRsvp],
-        rsvpStatus = rsvpStatus,
+        // RSVP data is kept but hidden while the owner has RSVP turned off.
+        rsvpStatus = rsvpStatus.takeIf { this[EventsTable.rsvpEnabled] },
         externalCalendarId = this[EventsTable.externalCalendarId]?.let { CalendarId(it.toString()) },
         externalUid = this[EventsTable.externalUid],
     )

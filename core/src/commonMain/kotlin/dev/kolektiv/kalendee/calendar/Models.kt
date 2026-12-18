@@ -131,6 +131,7 @@ data class Event(
     val etag: String,
     val createdAt: Instant,
     val updatedAt: Instant,
+    val rsvpEnabled: Boolean = false,
     val openRsvp: Boolean = false,
     val rsvpStatus: String? = null,
     val externalCalendarId: CalendarId? = null,

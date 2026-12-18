@@ -56,6 +56,7 @@ data class EventAttendee(
 
 data class EventAttendees(
     val attendees: List<EventAttendee>,
+    val rsvpEnabled: Boolean,
     val openRsvp: Boolean,
 )
 
@@ -84,13 +85,21 @@ class EventInviteService(
     suspend fun attendees(eventId: EventId, viewerId: UserId): EventAttendees {
         val event = store.getEvent(eventId, viewerId)
             ?: throw CalendarException.NotFound("event not found")
+        // Attendees stay stored while RSVP is off; they are only hidden.
+        if (!event.rsvpEnabled) {
+            return EventAttendees(attendees = emptyList(), rsvpEnabled = false, openRsvp = event.openRsvp)
+        }
         val rows = dbQuery {
             EventAttendeesTable.selectAll()
                 .where { EventAttendeesTable.eventId eq eventId.toUuid() }
                 .orderBy(EventAttendeesTable.createdAt to SortOrder.ASC, EventAttendeesTable.id to SortOrder.ASC)
                 .toList()
         }
-        return EventAttendees(attendees = rows.map { it.toAttendee() }, openRsvp = event.openRsvp)
+        return EventAttendees(
+            attendees = rows.map { it.toAttendee() },
+            rsvpEnabled = true,
+            openRsvp = event.openRsvp,
+        )
     }
 
     suspend fun inviteByToken(token: String): InviteLookup? {
@@ -103,12 +112,13 @@ class EventInviteService(
         } ?: return null
         val context = eventContextOrNull(EventId(row[EventAttendeesTable.eventId].toString()))
             ?: return null
+        if (!context.rsvpEnabled) return null
         return context.toLookup(status = row[EventAttendeesTable.status])
     }
 
     suspend fun openRsvpInvite(eventId: EventId, viewerId: UserId? = null): InviteLookup? {
         val context = eventContextOrNull(eventId) ?: return null
-        if (!context.openRsvp) return null
+        if (!context.acceptsOpenRsvp) return null
         // The unguessable event id is the capability: anonymous visitors only
         // get in when the event is fully public, signed-in visitors may also
         // respond on signed_in calendars.
@@ -130,6 +140,7 @@ class EventInviteService(
         val inviter = auth.userById(inviterId)
             ?: throw CalendarException.NotFound("user not found")
         val event = requireWritable(eventId, inviterId)
+        requireRsvpEnabled(event.rsvpEnabled)
         val query = usernameOrEmail.trim()
         if (query.isEmpty()) throw CalendarException.Invalid("username is required")
         val context = eventContext(event)
@@ -223,6 +234,7 @@ class EventInviteService(
         // Anyone who can see the event may respond, not just invited attendees.
         val event = store.getEvent(eventId, userId)
             ?: throw CalendarException.NotFound("event not found")
+        requireRsvpEnabled(event.rsvpEnabled)
         val context = eventContext(event)
         val responder = auth.userById(userId)
         val now = clock.now()
@@ -257,10 +269,27 @@ class EventInviteService(
         return RsvpResult(eventId = context.eventId, title = context.title, status = parsed.wire)
     }
 
+    suspend fun setRsvpEnabled(eventId: EventId, actorId: UserId, enabled: Boolean): Event {
+        val event = requireWritable(eventId, actorId)
+        if (dbQuery { calendarIsMirrored(event.calendarId) }) {
+            throw CalendarException.Forbidden("this calendar syncs from an external provider and is read-only")
+        }
+        dbQuery {
+            EventsTable.update({ EventsTable.id eq eventId.toUuid() }) {
+                it[rsvpEnabled] = enabled
+            }
+        }
+        return store.getEvent(eventId, actorId)
+            ?: throw CalendarException.NotFound("event not found")
+    }
+
     suspend fun setOpenRsvp(eventId: EventId, actorId: UserId, enabled: Boolean): Event {
         val event = requireWritable(eventId, actorId)
         if (dbQuery { calendarIsMirrored(event.calendarId) }) {
             throw CalendarException.Forbidden("this calendar syncs from an external provider and is read-only")
+        }
+        if (enabled && !event.rsvpEnabled) {
+            throw CalendarException.Invalid("turn on RSVP for this event first")
         }
         dbQuery {
             EventsTable.update({ EventsTable.id eq eventId.toUuid() }) {
@@ -293,7 +322,7 @@ class EventInviteService(
         if (!allowed) {
             throw CalendarException.NotFound("event not found")
         }
-        if (!context.openRsvp) throw CalendarException.Forbidden("this event is not accepting responses")
+        if (!context.acceptsOpenRsvp) throw CalendarException.Forbidden(NOT_ACCEPTING_RESPONSES)
         val normalizedEmail = email?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         val now = clock.now()
         dbQuery {
@@ -340,6 +369,7 @@ class EventInviteService(
                 .singleOrNull()
         } ?: throw CalendarException.NotFound("invite not found")
         val context = eventContext(EventId(row[EventAttendeesTable.eventId].toString()))
+        requireRsvpEnabled(context.rsvpEnabled)
         val now = clock.now()
         dbQuery {
             EventAttendeesTable.update({ EventAttendeesTable.id eq row[EventAttendeesTable.id] }) {
@@ -352,6 +382,10 @@ class EventInviteService(
             ?: "Someone"
         notifyOwner(context, attendeeName, parsed)
         return RsvpResult(eventId = context.eventId, title = context.title, status = parsed.wire)
+    }
+
+    private fun requireRsvpEnabled(enabled: Boolean) {
+        if (!enabled) throw CalendarException.Forbidden(NOT_ACCEPTING_RESPONSES)
     }
 
     private suspend fun requireWritable(eventId: EventId, actorId: UserId): Event {
@@ -407,6 +441,7 @@ class EventInviteService(
             calendarTimeZone = row[CalendarsTable.timeZone],
             calendarName = row[CalendarsTable.displayName],
             ownerId = UserId(row[CalendarsTable.ownerId].toString()),
+            rsvpEnabled = event.rsvpEnabled,
             openRsvp = event.openRsvp,
             accessMode = PublicAccessMode.fromWire(row[CalendarsTable.accessMode])
                 ?: PublicAccessMode.INHERIT,
@@ -429,6 +464,7 @@ class EventInviteService(
                     calendarTimeZone = row[CalendarsTable.timeZone],
                     calendarName = row[CalendarsTable.displayName],
                     ownerId = UserId(row[CalendarsTable.ownerId].toString()),
+                    rsvpEnabled = row[EventsTable.rsvpEnabled],
                     openRsvp = row[EventsTable.openRsvp],
                     accessMode = PublicAccessMode.fromWire(row[CalendarsTable.accessMode])
                         ?: PublicAccessMode.INHERIT,
@@ -500,10 +536,14 @@ private data class EventContext(
     val calendarTimeZone: String,
     val calendarName: String,
     val ownerId: UserId,
+    val rsvpEnabled: Boolean,
     val openRsvp: Boolean,
     val accessMode: PublicAccessMode,
     val organizationId: OrganizationId? = null,
 ) {
+    /** The open RSVP link only works while RSVP itself is on for the event. */
+    val acceptsOpenRsvp: Boolean get() = rsvpEnabled && openRsvp
+
     fun whenText(): String {
         val zone = TimeZone.of(timeZone ?: calendarTimeZone)
         val startLocal = start.toLocalDateTime(zone)
@@ -524,6 +564,8 @@ private data class EventContext(
         status = status,
     )
 }
+
+private const val NOT_ACCEPTING_RESPONSES = "this event is not accepting responses"
 
 private fun timeText(local: LocalDateTime): String =
     "${local.hour.toString().padStart(2, '0')}:${local.minute.toString().padStart(2, '0')}"

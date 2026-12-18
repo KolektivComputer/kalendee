@@ -21,6 +21,7 @@ import dev.kolektiv.kalendee.calendar.Recurrence
 import dev.kolektiv.kalendee.calendar.RecurrenceFrequency
 import dev.kolektiv.kalendee.config.AppSettings
 import dev.kolektiv.kalendee.db.EventAttendeesTable
+import dev.kolektiv.kalendee.db.EventsTable
 import dev.kolektiv.kalendee.db.UsersTable
 import dev.kolektiv.kalendee.events.EventInviteService
 import dev.kolektiv.kalendee.friends.FriendshipService
@@ -429,6 +430,7 @@ class DemoSeeder(
     ) {
         val productSync = findEvent(work, demo.id, "Product sync")
         if (productSync != null && attendeeStatus(productSync.id, demo.id) == null) {
+            enableRsvp(productSync.id)
             insertAttendee(productSync.id, invitee = demo, inviter = sam)
             notifications.create(
                 userId = demo.id,
@@ -444,6 +446,7 @@ class DemoSeeder(
 
     private suspend fun inviteAndRespond(inviter: User, invitee: User, event: Event?, status: String) {
         if (event == null) return
+        enableRsvp(event.id)
         val current = attendeeStatus(event.id, invitee.id)
         if (current == null) {
             invites.invite(event.id, inviter.id, invitee.username)
@@ -626,6 +629,14 @@ class DemoSeeder(
             }
             .singleOrNull()
             ?.get(EventAttendeesTable.status)
+    }
+
+    private suspend fun enableRsvp(eventId: EventId) {
+        dbQuery {
+            EventsTable.update({ EventsTable.id eq Uuid.parse(eventId.value) }) {
+                it[rsvpEnabled] = true
+            }
+        }
     }
 
     private suspend fun insertAttendee(eventId: EventId, invitee: User, inviter: User) {

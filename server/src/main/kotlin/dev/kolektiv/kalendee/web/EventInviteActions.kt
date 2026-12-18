@@ -45,6 +45,12 @@ class EventInviteActions(
         RsvpOut(service.respond(EventId.parse(input.eventId), user.id, input.status).status)
     }
 
+    @KeelAction("kalendee.setEventRsvpEnabled")
+    suspend fun setEventRsvpEnabled(input: SetEventRsvpEnabledIn): EventSummary = mapDomainErrors("eventId") {
+        val user = requireSessionUser(auth, settings)
+        service.setRsvpEnabled(EventId.parse(input.eventId), user.id, input.enabled).toSummary()
+    }
+
     @KeelAction("kalendee.setEventOpenRsvp")
     suspend fun setEventOpenRsvp(input: SetEventOpenRsvpIn): EventSummary = mapDomainErrors("eventId") {
         val user = requireSessionUser(auth, settings)
@@ -74,6 +80,7 @@ class EventInviteActions(
 
 fun EventAttendees.toOut(): EventAttendeesOut = EventAttendeesOut(
     attendees = attendees.map { it.toSummary() },
+    rsvpEnabled = rsvpEnabled,
     openRsvp = openRsvp,
 )
 

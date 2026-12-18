@@ -7,12 +7,25 @@ Kalendee lets you invite people to a single event and collect their response.
 Invitations work for both signed-in users on the instance and for people
 without an account, who respond through a link.
 
+## Turn on RSVP for an event
+
+RSVP is off for new events. Until the owner turns it on, the event shows no
+response buttons and the server rejects invites and responses.
+
+1. Open the event to edit it. You need write access to its calendar.
+2. In the **Attendees** section, turn on **Collect RSVPs**.
+
+Turning **Collect RSVPs** off again hides the attendee list and every response,
+closes invite and Open RSVP links, and rejects new responses. Kalendee keeps
+the attendees and their answers, so turning it back on shows them again.
+
 ## Invite attendees
 
 You need write access to the event's calendar.
 
 1. Open the event to edit it.
-2. Find the **Attendees** section (shown for events you can edit).
+2. Find the **Attendees** section (shown for events you can edit) and make
+   sure **Collect RSVPs** is on.
 3. Enter a **username or email** and select **Invite**.
 
 What happens depends on what you entered:
@@ -49,8 +62,8 @@ event.
 
 ### Signed-in users
 
-Anyone who can see an event may respond, not only the people explicitly
-invited. Open the event and use the **Your response** buttons: **Yes**, **No**,
+When RSVP is on for an event, anyone who can see it may respond, not only the
+people explicitly invited. Open the event and use the **Your response** buttons: **Yes**, **No**,
 or **Maybe**. Their response is stored and shown as a badge.
 
 ### Invitees by email
@@ -63,7 +76,8 @@ not need to sign in.
 
 An event owner can turn an event into an open, link-based RSVP:
 
-1. In the event's **Attendees** section, turn on **Open RSVP**.
+1. In the event's **Attendees** section, turn on **Collect RSVPs**, then
+   **Open RSVP**.
 2. Copy the resulting link, which looks like `/rsvp/<eventId>`.
 
 Anyone with that link can respond. Anonymous visitors must enter a **name**;

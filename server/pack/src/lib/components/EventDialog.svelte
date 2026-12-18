@@ -20,6 +20,7 @@
     RespondEventInviteIn,
     RsvpOut,
     SetEventOpenRsvpIn,
+    SetEventRsvpEnabledIn,
     UpdateEventIn,
     Viewer,
   } from "../page-types"
@@ -98,6 +99,9 @@
   const setEventOpenRsvp = useAction<SetEventOpenRsvpIn, EventSummary>("kalendee.setEventOpenRsvp", {
     reload: false,
   })
+  const setEventRsvpEnabled = useAction<SetEventRsvpEnabledIn, EventSummary>("kalendee.setEventRsvpEnabled", {
+    reload: false,
+  })
   const respondInvite = useAction<RespondEventInviteIn, RsvpOut>("kalendee.respondEventInvite")
   const respondPublic = useAction<PublicRsvpIn, RsvpOut>("kalendee.publicRsvp")
 
@@ -124,6 +128,7 @@
   let remindersFor = $state("")
   let attendees = $state<EventAttendeeSummary[]>([])
   let attendeesOpenRsvp = $state(false)
+  let attendeesRsvpEnabled = $state(false)
   let attendeesFor = $state("")
   let attendeesLoading = $state(false)
   let attendeesLoadError = $state("")
@@ -196,8 +201,10 @@
       inviteToEvent.reset()
       removeEventAttendee.reset()
       setEventOpenRsvp.reset()
+      setEventRsvpEnabled.reset()
       inviteUsername = ""
       attendees = []
+      attendeesRsvpEnabled = event?.rsvpEnabled ?? false
       attendeesLoadError = ""
       copied = false
       void loadAttendees(key)
@@ -225,14 +232,18 @@
   const reminderSummary = $derived(reminderDefaults.map(formatOffset).join(", "))
   const canManageAttendees = $derived(mode === "edit" && event != null && !readOnly)
   const isAttendee = $derived(event?.rsvpStatus != null)
+  // RSVP is opt-in per event: owners see their live toggle, everyone else the
+  // event's saved flag.
+  const rsvpOn = $derived(canManageAttendees ? attendeesRsvpEnabled : (event?.rsvpEnabled ?? false))
   const canRespond = $derived(
-    mode === "edit" && event != null && (viewer != null || isAttendee || event.openRsvp),
+    mode === "edit" && event != null && rsvpOn && (viewer != null || isAttendee || event.openRsvp),
   )
   const attendeesBusy = $derived(inviteToEvent.isPending || removeEventAttendee.isPending)
   const attendeeFieldError = $derived(fieldError(inviteToEvent.error, "username"))
   const attendeeInviteError = $derived(actionMessage(inviteToEvent.error))
   const attendeeRemoveError = $derived(actionMessage(removeEventAttendee.error))
   const openRsvpErrorText = $derived(actionMessage(setEventOpenRsvp.error))
+  const rsvpEnabledErrorText = $derived(actionMessage(setEventRsvpEnabled.error))
   const rsvpPending = $derived(respondInvite.isPending || respondPublic.isPending)
   const rsvpError = $derived(actionMessage(respondInvite.error) || actionMessage(respondPublic.error))
 
@@ -266,6 +277,7 @@
     try {
       const result = await getAttendees.mutateAsync({ eventId: id })
       attendees = result.attendees
+      attendeesRsvpEnabled = result.rsvpEnabled
       attendeesOpenRsvp = result.openRsvp
     } catch {
       attendeesLoadError = "Could not load attendees."
@@ -301,6 +313,18 @@
     } catch {
       attendeesOpenRsvp = event.openRsvp
     }
+  }
+
+  async function toggleRsvpEnabled(enabled: boolean) {
+    if (!event) return
+    try {
+      const updated = await setEventRsvpEnabled.mutateAsync({ eventId: event.id, enabled })
+      attendeesRsvpEnabled = updated.rsvpEnabled
+    } catch {
+      return
+    }
+    // Attendees are kept while RSVP is off, so reload to show them again.
+    await loadAttendees(event.id)
   }
 
   async function respond(status: string) {
@@ -490,6 +514,7 @@
     remindersFor = ""
     attendees = []
     attendeesOpenRsvp = false
+    attendeesRsvpEnabled = false
     attendeesFor = ""
     attendeesLoading = false
     attendeesLoadError = ""
@@ -662,120 +687,139 @@
         <div class="flex flex-col gap-2 rounded-box border border-base-300 p-3">
           <div class="flex items-center justify-between gap-2">
             <h4 class="text-sm font-semibold">Attendees</h4>
-            {#if attendees.length > 0}
+            {#if attendeesRsvpEnabled && attendees.length > 0}
               <span class="text-xs text-base-content/60">{attendees.length}</span>
-            {/if}
-          </div>
-          {#if attendeesLoadError}
-            <p class="text-error text-sm">{attendeesLoadError}</p>
-          {:else if attendeesLoading}
-            <p class="text-sm text-base-content/60">Loading attendees…</p>
-          {:else if attendees.length === 0}
-            <p class="text-sm text-base-content/60">No one is invited yet.</p>
-          {:else}
-            <ul class="flex flex-col">
-              {#each attendees as attendee (attendee.id)}
-                <li class="flex items-center gap-2 border-b border-base-300 py-2 last:border-b-0">
-                  {#if attendee.avatarUrl}
-                    <img class="h-7 w-7 rounded-full object-cover" src={attendee.avatarUrl} alt="" />
-                  {:else}
-                    <span
-                      class="flex h-7 w-7 items-center justify-center rounded-full bg-base-content/20 text-[0.6rem] font-semibold leading-none"
-                      aria-hidden="true"
-                    >
-                      {initials(attendeeLabel(attendee))}
-                    </span>
-                  {/if}
-                  <div class="min-w-0 flex-1">
-                    <div class="truncate text-sm">{attendeeLabel(attendee)}</div>
-                    {#if attendeeSecondary(attendee)}
-                      <div class="truncate text-xs text-base-content/60">{attendeeSecondary(attendee)}</div>
-                    {/if}
-                  </div>
-                  <span class="badge badge-sm {rsvpBadgeClass(attendee.status)}">{rsvpLabel(attendee.status)}</span>
-                  <button
-                    type="button"
-                    class="btn btn-ghost btn-xs text-error"
-                    disabled={attendeesBusy}
-                    onclick={() => void removeAttendee(attendee.id)}
-                  >
-                    Remove
-                  </button>
-                </li>
-              {/each}
-            </ul>
-          {/if}
-          <div class="flex flex-col gap-1">
-            <div class="flex flex-col gap-2 sm:flex-row">
-              <input
-                class="input input-sm w-full"
-                bind:value={inviteUsername}
-                placeholder="Username or email"
-                aria-label="Username or email"
-                disabled={attendeesBusy}
-                onkeydown={(keyEvent) => {
-                  if (keyEvent.key === "Enter") {
-                    keyEvent.preventDefault()
-                    void inviteAttendee()
-                  }
-                }}
-              />
-              <button
-                type="button"
-                class="btn btn-primary btn-sm"
-                disabled={attendeesBusy || inviteUsername.trim() === ""}
-                onclick={() => void inviteAttendee()}
-              >
-                {inviteToEvent.isPending ? "Inviting…" : "Invite"}
-              </button>
-            </div>
-            {#if attendeeFieldError}
-              <p class="text-error text-sm">{attendeeFieldError}</p>
-            {:else if attendeeInviteError}
-              <p class="text-error text-sm">{attendeeInviteError}</p>
             {/if}
           </div>
           <label class="label cursor-pointer justify-start gap-2 py-0">
             <input
               type="checkbox"
               class="toggle toggle-sm"
-              checked={attendeesOpenRsvp}
-              disabled={setEventOpenRsvp.isPending}
-              onchange={(changeEvent) => void toggleOpenRsvp(changeEvent.currentTarget.checked)}
+              checked={attendeesRsvpEnabled}
+              disabled={setEventRsvpEnabled.isPending || attendeesLoading}
+              onchange={(changeEvent) => void toggleRsvpEnabled(changeEvent.currentTarget.checked)}
             />
-            <span class="label-text">Open RSVP</span>
+            <span class="label-text">Collect RSVPs</span>
           </label>
-          {#if attendeesOpenRsvp}
-            <div class="join w-full">
+          {#if rsvpEnabledErrorText}
+            <p class="text-error text-sm">{rsvpEnabledErrorText}</p>
+          {/if}
+          {#if attendeesLoadError}
+            <p class="text-error text-sm">{attendeesLoadError}</p>
+          {:else if !attendeesRsvpEnabled}
+            <p class="text-sm text-base-content/60">
+              Turn on RSVPs to invite people and ask for yes, no, or maybe.
+            </p>
+          {:else}
+            {#if attendeesLoading}
+              <p class="text-sm text-base-content/60">Loading attendees…</p>
+            {:else if attendees.length === 0}
+              <p class="text-sm text-base-content/60">No one is invited yet.</p>
+            {:else}
+              <ul class="flex flex-col">
+                {#each attendees as attendee (attendee.id)}
+                  <li class="flex items-center gap-2 border-b border-base-300 py-2 last:border-b-0">
+                    {#if attendee.avatarUrl}
+                      <img class="h-7 w-7 rounded-full object-cover" src={attendee.avatarUrl} alt="" />
+                    {:else}
+                      <span
+                        class="flex h-7 w-7 items-center justify-center rounded-full bg-base-content/20 text-[0.6rem] font-semibold leading-none"
+                        aria-hidden="true"
+                      >
+                        {initials(attendeeLabel(attendee))}
+                      </span>
+                    {/if}
+                    <div class="min-w-0 flex-1">
+                      <div class="truncate text-sm">{attendeeLabel(attendee)}</div>
+                      {#if attendeeSecondary(attendee)}
+                        <div class="truncate text-xs text-base-content/60">{attendeeSecondary(attendee)}</div>
+                      {/if}
+                    </div>
+                    <span class="badge badge-sm {rsvpBadgeClass(attendee.status)}">{rsvpLabel(attendee.status)}</span>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-xs text-error"
+                      disabled={attendeesBusy}
+                      onclick={() => void removeAttendee(attendee.id)}
+                    >
+                      Remove
+                    </button>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+            <div class="flex flex-col gap-1">
+              <div class="flex flex-col gap-2 sm:flex-row">
+                <input
+                  class="input input-sm w-full"
+                  bind:value={inviteUsername}
+                  placeholder="Username or email"
+                  aria-label="Username or email"
+                  disabled={attendeesBusy}
+                  onkeydown={(keyEvent) => {
+                    if (keyEvent.key === "Enter") {
+                      keyEvent.preventDefault()
+                      void inviteAttendee()
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  class="btn btn-primary btn-sm"
+                  disabled={attendeesBusy || inviteUsername.trim() === ""}
+                  onclick={() => void inviteAttendee()}
+                >
+                  {inviteToEvent.isPending ? "Inviting…" : "Invite"}
+                </button>
+              </div>
+              {#if attendeeFieldError}
+                <p class="text-error text-sm">{attendeeFieldError}</p>
+              {:else if attendeeInviteError}
+                <p class="text-error text-sm">{attendeeInviteError}</p>
+              {/if}
+            </div>
+            <label class="label cursor-pointer justify-start gap-2 py-0">
               <input
-                class="input input-sm join-item w-full"
+                type="checkbox"
+                class="toggle toggle-sm"
+                checked={attendeesOpenRsvp}
+                disabled={setEventOpenRsvp.isPending}
+                onchange={(changeEvent) => void toggleOpenRsvp(changeEvent.currentTarget.checked)}
+              />
+              <span class="label-text">Open RSVP</span>
+            </label>
+            {#if attendeesOpenRsvp}
+              <div class="join w-full">
+                <input
+                  class="input input-sm join-item w-full"
+                  readonly
+                  value={rsvpUrl(event.id)}
+                  aria-label="Open RSVP link"
+                />
+                <button type="button" class="btn btn-sm join-item" onclick={() => void copyRsvpLink()}>
+                  {copied ? "Copied" : "Copy"}
+                </button>
+              </div>
+            {:else}
+              <input
+                class="input input-sm w-full"
                 readonly
-                value={rsvpUrl(event.id)}
+                disabled
+                value=""
+                placeholder="Turn on Open RSVP to share a link"
                 aria-label="Open RSVP link"
               />
-              <button type="button" class="btn btn-sm join-item" onclick={() => void copyRsvpLink()}>
-                {copied ? "Copied" : "Copy"}
-              </button>
-            </div>
-          {:else}
-            <input
-              class="input input-sm w-full"
-              readonly
-              disabled
-              value=""
-              placeholder="Turn on Open RSVP to share a link"
-              aria-label="Open RSVP link"
-            />
-          {/if}
-          <p class="text-xs text-base-content/60">
-            Anyone with the link can respond. Anonymous access requires the calendar to be public; signed-in users can
-            always respond on signed-in calendars.
-          </p>
-          {#if openRsvpErrorText}
-            <p class="text-error text-sm">{openRsvpErrorText}</p>
-          {/if}
-          {#if attendeeRemoveError}
-            <p class="text-error text-sm">{attendeeRemoveError}</p>
+            {/if}
+            <p class="text-xs text-base-content/60">
+              Anyone with the link can respond. Anonymous access requires the calendar to be public; signed-in users can
+              always respond on signed-in calendars.
+            </p>
+            {#if openRsvpErrorText}
+              <p class="text-error text-sm">{openRsvpErrorText}</p>
+            {/if}
+            {#if attendeeRemoveError}
+              <p class="text-error text-sm">{attendeeRemoveError}</p>
+            {/if}
           {/if}
         </div>
       {/if}

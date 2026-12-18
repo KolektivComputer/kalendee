@@ -121,6 +121,7 @@ data class EventSummary(
     val status: String,
     val recurrence: RecurrenceSummary?,
     val etag: String,
+    val rsvpEnabled: Boolean = false,
     val openRsvp: Boolean = false,
     val rsvpStatus: String? = null,
     val attendeeCount: Int = 0,
@@ -145,6 +146,7 @@ data class EventAttendeeSummary(
 @Serializable
 data class EventAttendeesOut(
     val attendees: List<EventAttendeeSummary>,
+    val rsvpEnabled: Boolean = false,
     val openRsvp: Boolean = false,
 )
 
@@ -179,6 +181,13 @@ data class RespondEventInviteIn(
 @KeelType
 @Serializable
 data class SetEventOpenRsvpIn(
+    val eventId: String,
+    val enabled: Boolean,
+)
+
+@KeelType
+@Serializable
+data class SetEventRsvpEnabledIn(
     val eventId: String,
     val enabled: Boolean,
 )
@@ -1835,6 +1844,7 @@ fun Event.toSummary(): EventSummary = EventSummary(
     status = status.name,
     recurrence = recurrence?.toSummary(),
     etag = etag,
+    rsvpEnabled = rsvpEnabled,
     openRsvp = openRsvp,
     rsvpStatus = rsvpStatus,
     attendeeCount = 0,

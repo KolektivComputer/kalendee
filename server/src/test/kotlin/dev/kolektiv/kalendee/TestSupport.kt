@@ -65,6 +65,7 @@ internal fun writeH2Migrations(dir: Path): Path {
         "V20__external_event_local_overrides.sql",
         "V21__discord_event_exceptions.sql",
         "V22__external_calendar_sync_blocked_reason.sql",
+        "V23__event_rsvp_enabled.sql",
     )
     for (name in names) {
         val sql = loader.getResource("db/migration/$name")?.readText()

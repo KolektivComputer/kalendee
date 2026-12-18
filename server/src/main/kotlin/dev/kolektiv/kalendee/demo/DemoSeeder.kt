@@ -429,6 +429,7 @@ class DemoSeeder(
     ) {
         val productSync = findEvent(work, demo.id, "Product sync")
         if (productSync != null && attendeeStatus(productSync.id, demo.id) == null) {
+            if (!productSync.rsvpEnabled) invites.setRsvpEnabled(productSync.id, demo.id, enabled = true)
             insertAttendee(productSync.id, invitee = demo, inviter = sam)
             notifications.create(
                 userId = demo.id,
@@ -444,6 +445,7 @@ class DemoSeeder(
 
     private suspend fun inviteAndRespond(inviter: User, invitee: User, event: Event?, status: String) {
         if (event == null) return
+        if (!event.rsvpEnabled) invites.setRsvpEnabled(event.id, inviter.id, enabled = true)
         val current = attendeeStatus(event.id, invitee.id)
         if (current == null) {
             invites.invite(event.id, inviter.id, invitee.username)

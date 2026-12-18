@@ -226,6 +226,77 @@ class EventInviteApiTest {
     }
 
     @Test
+    fun rsvpIsOptInPerEvent() = testApplication {
+        val mail = RecordingMailer()
+        installApi(mailer = mail)
+        val alice = jsonClient()
+        alice.registerWithEmail("alice", "alice@example.com")
+        val bob = jsonClient()
+        bob.registerWithEmail("bob", "bob@example.com")
+        val carol = jsonClient()
+        carol.registerWithEmail("carol", "carol@example.com")
+        mail.clear()
+
+        val calendar = alice.createCalendar("Work")
+        val event = alice.createEvent(calendar.id.value, "Planning", EventStart, EventEnd, rsvpEnabled = false)
+        val eventId = event.id.value
+        assertFalse(event.rsvpEnabled)
+        alice.share(calendar.id.value, "bob", "read")
+
+        // Off by default: no invites, no responses, no open RSVP link.
+        assertEquals(HttpStatusCode.Forbidden, alice.inviteByRest(eventId, "carol").status)
+        assertEquals(HttpStatusCode.Forbidden, bob.respondByRest(eventId, "yes").status)
+        val actionRespond = bob.respondToInvite(eventId, "yes")
+        assertEquals(HttpStatusCode.UnprocessableEntity, actionRespond.status)
+        assertTrue(actionRespond.bodyAsText().contains("RSVP is not enabled"))
+        assertEquals(HttpStatusCode.Forbidden, alice.setOpenRsvp(eventId, true))
+        assertTrue(alice.attendees(eventId).attendees.isEmpty())
+
+        // Only someone who can edit the event may opt it in.
+        assertEquals(HttpStatusCode.Forbidden, bob.setRsvpEnabled(eventId, true))
+
+        // The owner opts in and RSVP works.
+        assertEquals(HttpStatusCode.OK, alice.setRsvpEnabled(eventId, true))
+        assertTrue(alice.get("/api/v1/events/$eventId").body<Event>().rsvpEnabled)
+        assertEquals(HttpStatusCode.Created, alice.inviteByRest(eventId, "carol").status)
+        assertEquals(HttpStatusCode.Created, alice.inviteByRest(eventId, "guest@example.com").status)
+        val token = RsvpLinkPattern.find(mail.sent.single { it.to == "guest@example.com" }.text)
+            ?.groupValues?.get(2)
+            ?: error("no rsvp link in invite mail")
+        assertEquals(HttpStatusCode.OK, bob.respondByRest(eventId, "yes").status)
+        assertEquals(HttpStatusCode.OK, alice.setOpenRsvp(eventId, true))
+        assertEquals(3, alice.attendees(eventId).attendees.size)
+        assertEquals(listOf(event.id), carol.rangeEvents().map { it.id })
+
+        // Opting out hides the responses and rejects writes, but keeps the data.
+        val disabled = alice.put("/api/v1/events/$eventId/rsvp-enabled") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"enabled":false}""")
+        }
+        assertEquals(HttpStatusCode.OK, disabled.status)
+        val disabledSummary = disabled.body<EventSummary>()
+        assertFalse(disabledSummary.rsvpEnabled)
+        assertFalse(disabledSummary.openRsvp)
+        val hidden = alice.attendees(eventId)
+        assertFalse(hidden.rsvpEnabled)
+        assertTrue(hidden.attendees.isEmpty())
+        assertNull(bob.get("/api/v1/events/$eventId").body<Event>().rsvpStatus)
+        assertEquals(HttpStatusCode.NotFound, carol.get("/api/v1/events/$eventId").status)
+        assertTrue(carol.rangeEvents().isEmpty())
+        assertEquals(HttpStatusCode.Forbidden, bob.respondByRest(eventId, "no").status)
+        assertEquals(HttpStatusCode.Forbidden, jsonClient().rsvpByToken(token, "no").status)
+        assertEquals(HttpStatusCode.Forbidden, alice.inviteByRest(eventId, "dave@example.com").status)
+
+        // Opting back in brings the kept responses back; Open RSVP stays off.
+        assertEquals(HttpStatusCode.OK, alice.setRsvpEnabled(eventId, true))
+        val restored = alice.attendees(eventId)
+        assertEquals(3, restored.attendees.size)
+        assertFalse(restored.openRsvp)
+        assertEquals("yes", bob.get("/api/v1/events/$eventId").body<Event>().rsvpStatus)
+        assertEquals(listOf(event.id), carol.rangeEvents().map { it.id })
+    }
+
+    @Test
     fun readShareAndFollowerViewersCanRsvp() = testApplication {
         installApi()
         val alice = jsonClient()
@@ -391,14 +462,25 @@ private suspend fun HttpClient.createEvent(
     title: String,
     start: Instant,
     end: Instant,
+    rsvpEnabled: Boolean = true,
 ): Event {
     val response = post("/api/v1/calendars/$calendarId/events") {
         contentType(ContentType.Application.Json)
         setBody(CreateEvent(title = title, start = start, end = end))
     }
     check(response.status == HttpStatusCode.Created) { "create event failed: ${response.status}" }
-    return response.body()
+    val event = response.body<Event>()
+    if (rsvpEnabled) {
+        check(setRsvpEnabled(event.id.value, true) == HttpStatusCode.OK) { "enable rsvp failed" }
+    }
+    return event
 }
+
+private suspend fun HttpClient.setRsvpEnabled(eventId: String, enabled: Boolean): HttpStatusCode =
+    put("/api/v1/events/$eventId/rsvp-enabled") {
+        contentType(ContentType.Application.Json)
+        setBody("""{"enabled":$enabled}""")
+    }.status
 
 private suspend fun HttpClient.registerWithEmail(username: String, email: String) {
     val response = post("/api/v1/auth/register") {
@@ -467,3 +549,21 @@ private suspend fun HttpClient.enablePublicLink(calendarId: String): String {
     check(response.status == HttpStatusCode.OK) { "enable public link failed: ${response.status}" }
     return response.body<CalendarSharingOut>().publicLinkToken ?: error("no public token")
 }
+
+private suspend fun HttpClient.inviteByRest(eventId: String, username: String): HttpResponse =
+    post("/api/v1/events/$eventId/attendees") {
+        contentType(ContentType.Application.Json)
+        setBody("""{"username":"$username"}""")
+    }
+
+private suspend fun HttpClient.respondByRest(eventId: String, status: String): HttpResponse =
+    post("/api/v1/events/$eventId/rsvp") {
+        contentType(ContentType.Application.Json)
+        setBody("""{"status":"$status"}""")
+    }
+
+private suspend fun HttpClient.setOpenRsvp(eventId: String, enabled: Boolean): HttpStatusCode =
+    put("/api/v1/events/$eventId/open-rsvp") {
+        contentType(ContentType.Application.Json)
+        setBody("""{"enabled":$enabled}""")
+    }.status

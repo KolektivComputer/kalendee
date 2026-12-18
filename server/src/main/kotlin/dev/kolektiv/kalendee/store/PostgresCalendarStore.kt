@@ -574,8 +574,10 @@ class PostgresCalendarStore(
     override suspend fun listEvents(userId: UserId, range: InstantRange): List<Event> = dbQuery {
         val hidden = hiddenIds(userId).map { it.toUuid() }.toSet()
         val accessible = accessibleCalendarIds(userId).filter { it !in hidden }
-        val invited = EventAttendeesTable.selectAll()
-            .where { EventAttendeesTable.userId eq userId.toUuid() }
+        // An invite only grants visibility while the event is opted in to RSVP.
+        val invited = (EventAttendeesTable innerJoin EventsTable)
+            .selectAll()
+            .where { (EventAttendeesTable.userId eq userId.toUuid()) and (EventsTable.rsvpEnabled eq true) }
             .map { it[EventAttendeesTable.eventId] }
             .toSet()
         if (accessible.isEmpty() && invited.isEmpty()) return@dbQuery emptyList()
@@ -609,7 +611,8 @@ class PostgresCalendarStore(
             .singleOrNull()
             ?: return@dbQuery null
         val status = rsvpStatuses(userId, listOf(id.toUuid()))[id.toUuid()]
-        if (permissionFor(row[EventsTable.calendarId], userId) == null && status == null) {
+        val invited = status != null && row[EventsTable.rsvpEnabled]
+        if (permissionFor(row[EventsTable.calendarId], userId) == null && !invited) {
             return@dbQuery null
         }
         row.toEvent(rsvpStatus = status?.wire)
@@ -811,6 +814,7 @@ class PostgresCalendarStore(
             it[recurrenceUntil] = followingRule.until
             it[recurrenceCount] = followingRule.count
             it[EventsTable.etag] = followingEtag
+            it[rsvpEnabled] = existing.rsvpEnabled
             it[openRsvp] = existing.openRsvp
             it[createdAt] = now
             it[updatedAt] = now
@@ -1306,8 +1310,10 @@ private fun ResultRow.toEvent(rsvpStatus: String? = null): Event {
         etag = this[EventsTable.etag],
         createdAt = this[EventsTable.createdAt],
         updatedAt = this[EventsTable.updatedAt],
+        rsvpEnabled = this[EventsTable.rsvpEnabled],
         openRsvp = this[EventsTable.openRsvp],
-        rsvpStatus = rsvpStatus,
+        // Responses on events that are not opted in to RSVP are kept but hidden.
+        rsvpStatus = rsvpStatus?.takeIf { this[EventsTable.rsvpEnabled] },
         externalCalendarId = this[EventsTable.externalCalendarId]?.let { CalendarId(it.toString()) },
         externalUid = this[EventsTable.externalUid],
     )

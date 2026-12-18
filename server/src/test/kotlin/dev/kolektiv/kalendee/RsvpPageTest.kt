@@ -174,14 +174,25 @@ private suspend fun HttpClient.createEvent(
     title: String,
     start: Instant,
     end: Instant,
+    rsvpEnabled: Boolean = true,
 ): Event {
     val response = post("/api/v1/calendars/$calendarId/events") {
         contentType(ContentType.Application.Json)
         setBody(CreateEvent(title = title, start = start, end = end))
     }
     check(response.status == HttpStatusCode.Created) { "create event failed: ${response.status}" }
-    return response.body()
+    val event = response.body<Event>()
+    if (rsvpEnabled) {
+        check(setRsvpEnabled(event.id.value, true) == HttpStatusCode.OK) { "enable rsvp failed" }
+    }
+    return event
 }
+
+private suspend fun HttpClient.setRsvpEnabled(eventId: String, enabled: Boolean): HttpStatusCode =
+    put("/api/v1/events/$eventId/rsvp-enabled") {
+        contentType(ContentType.Application.Json)
+        setBody("""{"enabled":$enabled}""")
+    }.status
 
 private suspend fun HttpClient.registerWithEmail(username: String, email: String) {
     val response = post("/api/v1/auth/register") {

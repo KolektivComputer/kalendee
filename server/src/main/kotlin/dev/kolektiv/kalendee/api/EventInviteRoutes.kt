@@ -38,6 +38,10 @@ fun Route.eventInviteRoutes(service: EventInviteService) {
             val body = call.receive<RespondEventBody>()
             call.respond(RsvpOut(service.respond(call.eventId(), call.user().id, body.status).status))
         }
+        put("/rsvp-enabled") {
+            val body = call.receive<SetRsvpEnabledBody>()
+            call.respond(service.setRsvpEnabled(call.eventId(), call.user().id, body.enabled).toSummary())
+        }
         put("/open-rsvp") {
             val body = call.receive<SetOpenRsvpBody>()
             call.respond(service.setOpenRsvp(call.eventId(), call.user().id, body.enabled).toSummary())
